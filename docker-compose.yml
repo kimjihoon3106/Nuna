@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  nuna-app:
+    build: .
+    container_name: nuna-server
+    ports:
+      - "5002:5002"
+    volumes:
+      - ./cache:/app/cache
+    environment:
+      - FLASK_ENV=production
+    restart: unless-stopped
+    networks:
+      - nuna-network
+
+networks:
+  nuna-network:
+    driver: bridge

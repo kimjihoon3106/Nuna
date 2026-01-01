@@ -11,28 +11,8 @@ class NamuWikiCrawler:
         self.base_url = "https://namu.wiki"
         self.cache_dir = cache_dir
         self.headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
-            'Accept-Encoding': 'gzip, deflate, br',
-            'Connection': 'keep-alive',
-            'Upgrade-Insecure-Requests': '1',
-            'Sec-Fetch-Dest': 'document',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-User': '?1',
-            'Cache-Control': 'max-age=0',
-            'Referer': 'https://namu.wiki/'
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
         }
-        # 간단한 User-Agent 목록 (회피용)
-        self.user_agents = [
-            self.headers['User-Agent'],
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/117.0.0.0 Safari/537.36',
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36',
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 13_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15'
-        ]
-        # 선택적 프록시 (환경 변수로 설정 가능)
-        self.proxy_url = os.environ.get('PROXY_URL')
         
         # 캐시 디렉토리 생성
         if not os.path.exists(cache_dir):
@@ -84,52 +64,24 @@ class NamuWikiCrawler:
             variations.append(full_name)
             variations.append(full_name.replace(' ', ''))
         
-        # 세션 생성
-        session = requests.Session()
-        session.headers.update(self.headers)
-        if self.proxy_url:
-            session.proxies.update({'http': self.proxy_url, 'https': self.proxy_url})
-
-        # 각 variant에 대해 여러번 시도 (User-Agent 회전, 지수 백오프)
-        for i, variant in enumerate(variations):
+        for variant in variations:
             encoded_name = urllib.parse.quote(variant)
             url = f"{self.base_url}/w/{encoded_name}"
-
-            # variant 간 기본 대기
-            if i > 0:
-                time.sleep(0.5)  # 1.5초 → 0.5초로 단축
-
-            max_attempts = 2  # 3회 → 2회로 감소
-            for attempt in range(1, max_attempts + 1):
-                # 시도할 때마다 User-Agent를 바꿔 본다
-                ua = self.user_agents[(attempt - 1) % len(self.user_agents)]
-                session.headers.update({'User-Agent': ua, 'Referer': self.headers.get('Referer')})
-
-                try:
-                    print(f"[시도] URL: {url} (variant={variant}, attempt={attempt})")
-                    response = session.get(url, timeout=10, allow_redirects=True)
-
-                    if response.status_code == 200:
-                        print(f"[성공] 학교 페이지 로드: {variant}")
-                        return response.text
-                    elif response.status_code == 404:
-                        print(f"[404] 페이지 없음: {variant}")
-                        break  # 이 variant는 없음, 다음 variant로
-                    elif response.status_code == 403:
-                        print(f"[403] 응답 코드: {variant} (attempt {attempt})")
-                        # 지수 백오프 - 더 짧게
-                        if attempt < max_attempts:
-                            backoff = 0.5 * (2 ** (attempt - 1))  # 0.5초, 1초
-                            time.sleep(backoff)
-                        continue
-                    else:
-                        print(f"[{response.status_code}] 응답 코드: {variant}")
-                        break
-                except requests.exceptions.RequestException as e:
-                    print(f"[오류] 학교 페이지 요청 실패 ({variant}, attempt {attempt}): {e}")
-                    if attempt < max_attempts:
-                        time.sleep(0.5 * attempt)  # 1.5초 → 0.5초로 단축
+            
+            try:
+                print(f"[시도] URL: {url}")
+                response = requests.get(url, headers=self.headers, timeout=10)
+                if response.status_code == 200:
+                    print(f"[성공] 학교 페이지 로드: {variant}")
+                    return response.text
+                elif response.status_code == 404:
+                    print(f"[404] 페이지 없음: {variant}")
                     continue
+                else:
+                    response.raise_for_status()
+            except requests.exceptions.RequestException as e:
+                print(f"[오류] 학교 페이지 요청 실패 ({variant}): {e}")
+                continue
         
         return None
     
@@ -147,45 +99,101 @@ class NamuWikiCrawler:
             if not element:
                 return links_found
             
-            # ul, ol 내의 모든 li 요소 찾기 (재귀적으로)
-            list_items = element.find_all('li')
-            print(f"[디버깅] 발견된 li 요소 개수: {len(list_items)}")
+            # ul, ol 내의 모든 li 요소 찾기 (직접 자식만, recursive=False)
+            list_items = element.find_all('li', recursive=False)
+            print(f"[디버깅] 발견된 직접 li 요소 개수: {len(list_items)}")
+            
+            # 만약 직접 자식이 없다면 재귀적으로 찾기
+            if len(list_items) == 0:
+                list_items = element.find_all('li')
+                print(f"[디버깅] 재귀 검색으로 발견된 li 요소 개수: {len(list_items)}")
             
             for idx, li in enumerate(list_items):
                 # li 내용 확인
-                li_text = li.get_text().strip()[:100]
-                print(f"[디버깅] li[{idx}] 내용: {li_text}")
+                li_text = li.get_text().strip()
+                print(f"[디버깅] li[{idx}] 내용: {li_text[:100]}")
                 
-                # li 내의 모든 링크 추출
+                # 필터링: 안내 문구 제외
+                skip_keywords = [
+                    '가나다순으로 정렬',
+                    '나무위키에 등재되어',
+                    '등재기준을 만족',
+                    '저명성 있는 인물만',
+                    '기록 가능합니다',
+                    '알파벳순으로 정렬',
+                    '템플릿:'
+                ]
+                if any(keyword in li_text for keyword in skip_keywords):
+                    print(f"[디버깅] 안내 문구 제외: {li_text[:50]}")
+                    continue
+                
+                found_person_in_li = False
+                extracted_name = None
+                extracted_url = None
+                
+                # 1단계: HTML 텍스트에서 이름 추출 ("이름 - 직업" 패턴)
+                import re
+                match = re.match(r'^([가-힣]{2,4}(?:\([^)]+\))?(?:\(본교\s*\d+회\))?)\s*[-:]\s*(.+)$', li_text)
+                if match:
+                    potential_name = match.group(1).strip()
+                    # 괄호 제거 (본교 정보 등)
+                    name_clean = re.sub(r'\(본교\s*\d+회\)', '', potential_name).strip()
+                    
+                    if self.is_likely_person_name(name_clean):
+                        extracted_name = name_clean
+                        print(f"[디버깅] 텍스트에서 이름 추출: {extracted_name}")
+                
+                # 2단계: li 안의 링크에서 URL 추출 (원래 방식)
                 links = li.find_all('a', href=True)
                 print(f"[디버깅] li[{idx}]의 링크 개수: {len(links)}")
                 
-                # 각 li에서 첫 번째 유효한 인물 링크만 추출
-                found_person_in_li = False
                 for link in links:
-                    name = link.get_text().strip()
                     href = link.get('href', '')
-                    print(f"[디버깅] 링크 발견: {name} -> {href}")
+                    link_text = link.get_text().strip()
+                    print(f"[디버깅] 링크 발견: {link_text} -> {href}")
                     
-                    # "가나다순", "나무위키" 등 일반 링크 제외
-                    if name in ['가나다순', '나무위키', 'ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ']:
-                        print(f"[디버깅] 일반 링크로 필터링: {name}")
+                    # 필터링: 안내 링크 제외
+                    skip_link_texts = [
+                        '가나다순', '나무위키', '알파벳순', '템플릿', 
+                        '분류', '파일', '편집', '역링크', '최근 변경',
+                        '등재기준', '저명성', '위키', '문서'
+                    ]
+                    if any(skip_text in link_text for skip_text in skip_link_texts):
+                        print(f"[디버깅] 안내 링크 제외: {link_text}")
                         continue
                     
                     # 나무위키 내부 링크만, 분류 링크 제외
-                    if name and href.startswith('/w/') and not href.startswith('/w/분류:'):
-                        print(f"[디버깅] 유효한 나무위키 링크: {name}")
-                        # 강력한 필터링 적용
-                        if self.is_likely_person_name(name):
-                            print(f"[디버깅] 인물 이름으로 판단: {name}")
-                            links_found.append({
-                                'name': name,
-                                'url': href
-                            })
-                            found_person_in_li = True
-                            break  # 첫 번째 인물 링크만 추출하고 중단
+                    if href and href.startswith('/w/') and not href.startswith('/w/분류:'):
+                        # 링크가 인물 이름인지 확인
+                        if self.is_likely_person_name(link_text):
+                            # 링크 자체가 인물 이름이면 그걸로 이름 사용
+                            if not extracted_name:
+                                extracted_name = link_text
+                            extracted_url = href
+                            print(f"[디버깅] 인물 링크 발견: {link_text} -> {href}")
+                            break
                         else:
-                            print(f"[디버깅] 인물 아님으로 필터링: {name}")
+                            # 링크는 인물이 아니지만(기관명 등), 텍스트에서 이름을 추출했으면 URL만 사용
+                            if extracted_name:
+                                extracted_url = href
+                                print(f"[디버깅] URL 사용: {href} (이름은 텍스트에서 추출)")
+                                break
+                
+                # 3단계: 이름이 있으면 추가
+                if extracted_name:
+                    # URL이 없으면 이름으로 생성
+                    if not extracted_url:
+                        from urllib.parse import quote
+                        encoded_name = quote(extracted_name)
+                        extracted_url = f'/w/{encoded_name}'
+                        print(f"[디버깅] URL 생성: {extracted_url}")
+                    
+                    links_found.append({
+                        'name': extracted_name,
+                        'url': extracted_url
+                    })
+                    found_person_in_li = True
+                    print(f"[디버깅] 최종 추가: {extracted_name} -> {extracted_url}")
             
             print(f"[디버깅] 최종 추출된 링크 수: {len(links_found)}")
             return links_found
@@ -207,17 +215,8 @@ class NamuWikiCrawler:
                     # 리스트 범위 확인
                     current_list = next_list
                     list_count = 0
-                    while current_list and list_count < 10:  # 최대 10개 리스트만 확인
+                    while current_list and list_count < 100:  # 최대 100개 리스트 확인 (많은 학교 대응)
                         list_count += 1
-                        if next_heading:
-                            # 다음 헤딩 이전인지 확인
-                            test_elem = current_list.find_next(['h2', 'h3', 'h4', 'h5'])
-                            if test_elem and test_elem == next_heading:
-                                # 리스트가 헤딩 이전에 있음
-                                pass
-                            elif test_elem and test_elem != next_heading:
-                                # 다른 헤딩을 만났으므로 중단
-                                break
                         
                         # 리스트 항목에서만 링크 추출
                         links = extract_links_from_list_items(current_list)
@@ -225,17 +224,28 @@ class NamuWikiCrawler:
                             if not any(a['name'] == link['name'] for a in alumni_list):
                                 alumni_list.append(link)
                         
-                        # 다음 형제 리스트 확인
-                        current_list = current_list.find_next_sibling(['ul', 'ol'])
-                        if not current_list:
+                        # 다음 형제 리스트 확인 (ul 또는 ol)
+                        next_sibling = current_list.find_next_sibling(['ul', 'ol'])
+                        
+                        # 형제가 없으면 중단
+                        if not next_sibling:
                             break
                         
-                        # 다음 헤딩을 지나쳤는지 확인
-                        if next_heading:
-                            check_heading = current_list.find_previous(['h2', 'h3', 'h4', 'h5'])
-                            if check_heading and check_heading == next_heading:
-                                # 헤딩을 지나쳤으므로 중단
+                        # 다음 헤딩이 나타나면 중단
+                        # 현재 리스트와 다음 형제 사이에 헤딩이 있는지 확인
+                        between_elements = []
+                        elem = current_list.next_sibling
+                        while elem and elem != next_sibling:
+                            if hasattr(elem, 'name') and elem.name in ['h2', 'h3', 'h4', 'h5']:
+                                # 헤딩을 만났으므로 중단
+                                next_sibling = None
                                 break
+                            elem = elem.next_sibling if hasattr(elem, 'next_sibling') else None
+                        
+                        if not next_sibling:
+                            break
+                            
+                        current_list = next_sibling
                     
                     if alumni_list:
                         print(f"[출신 인물 추출 성공 (리스트)] {len(alumni_list)}명")
@@ -401,6 +411,21 @@ class NamuWikiCrawler:
         
         name_clean = name.strip()
         
+        # 안내 문구 필터링
+        filter_keywords = [
+            '가나다순', '나무위키', '알파벳순', '템플릿', 
+            '분류', '파일', '편집', '등재기준', '저명성',
+            '위키', '문서', '틀:', '분류:', '나무위키:',
+            '정렬', '등재되어', '기록 가능'
+        ]
+        if any(keyword in name_clean for keyword in filter_keywords):
+            return False
+        
+        # 학교 키워드가 단독으로 있으면 제외
+        school_only_words = ['초', '중', '고', '초등학교', '중학교', '고등학교', '대학교', '대학', '대']
+        if name_clean in school_only_words:
+            return False
+        
         # 괄호가 있는 경우 괄호 앞의 이름만 추출
         # 예: "강우성(피아니스트)" -> "강우성"
         if '(' in name_clean:
@@ -439,7 +464,10 @@ class NamuWikiCrawler:
             '대중교통', '교통', '버스', '지하철', '택시', '기차', '비행기',
             '학교', '고등학교', '중학교', '초등학교', '대학교', '대학',
             '회사', '기업', '단체', '조직', '기관', '협회',
-            '좌석', '송정', '일곡', '상무', '진월', '진곡', '임곡'  # 버스 노선 관련
+            '좌석', '송정', '일곡', '상무', '진월', '진곡', '임곡',  # 버스 노선 관련
+            '공군', '육군', '해군', '해병대', '국방부', '경찰', '소방',  # 군대/공공기관
+            'MBC', 'KBS', 'SBS', 'JTBC', 'TV', '방송', '라디오',  # 방송사
+            '은행', '증권', '보험', '재단', '연구소', '센터'  # 기타 기관
         ]
         
         name_lower = name_clean.lower()
@@ -532,9 +560,8 @@ class NamuWikiCrawler:
         return True
     
     def is_celebrity(self, person_html):
-        """연예인 여부 판별 (예술인 포함)"""
+        """연예인 여부 판별 (예술인 포함) - 분류 카테고리만 확인"""
         soup = BeautifulSoup(person_html, 'lxml')
-        text = soup.get_text().lower()
         
         # 연예인 & 예술인 키워드 확인
         celebrity_keywords = [
@@ -556,10 +583,6 @@ class NamuWikiCrawler:
             '성우', '뮤지션', 'musician'
         ]
         
-        for keyword in celebrity_keywords:
-            if keyword in text:
-                return True
-        
         # 분류 섹션 확인
         categories = soup.find_all('div', class_=re.compile('category|분류'))
         for category in categories:
@@ -568,7 +591,7 @@ class NamuWikiCrawler:
                 if keyword in category_text:
                     return True
         
-        # 문서 하단 분류 링크 확인
+        # 문서 하단 분류 링크만 확인 (가장 신뢰도 높음)
         category_links = soup.find_all('a', href=re.compile(r'/w/분류:'))
         for link in category_links:
             link_text = link.get_text().lower()
@@ -762,43 +785,53 @@ class NamuWikiCrawler:
         
         # 각 인물 확인
         celebrities = []
-        max_check = 100  # 최대 확인 인원 (충분히 크게)
-        check_count = min(len(alumni_list), max_check)
-        print(f"[출신 인물 정보 수집 시작] 총 {check_count}명 확인 예정")
-        for i, person in enumerate(alumni_list[:max_check]):  # 최대 100명까지 확인
-            person_url = person['url']
-            person_html = None
+        
+        # 100명 제한
+        alumni_list = alumni_list[:100]
+        print(f"[출신 인물 정보 수집 시작] 총 {len(alumni_list)}명 (최대 100명 제한)")
+        
+        # 1단계: 모든 인물 기본 정보 추가 (즉시)
+        for person in alumni_list:
+            celebrities.append({
+                'name': person['name'],
+                'job': '인물',
+                'group': None,
+                'image_url': None,
+                'namu_url': f"{self.base_url}{person['url']}" if person['url'] else None
+            })
+        
+        # 2단계: URL이 있는 인물만 프로필 사진 + 직업 정보 가져오기
+        print(f"[프로필 정보 수집 시작]")
+        for i, person in enumerate(alumni_list):
+            if not person['url']:
+                print(f"[건너뜀] URL 없음: {person['name']}")
+                continue
             
             try:
-                time.sleep(1)  # 요청 간 딜레이 (1.5초 -> 1초로 단축)
+                time.sleep(0.3)  # 짧은 딜레이 (나무위키 부담 줄이기)
                 response = requests.get(
-                    f"{self.base_url}{person_url}",
+                    f"{self.base_url}{person['url']}",
                     headers=self.headers,
-                    timeout=10
+                    timeout=5
                 )
                 response.raise_for_status()
                 person_html = response.text
+                
+                # 프로필 사진 + 직업 정보 추출
+                person_info = self.get_person_info_from_html(person_html, person['url'])
+                if person_info:
+                    if person_info.get('image_url'):
+                        celebrities[i]['image_url'] = person_info['image_url']
+                    if person_info.get('job'):
+                        celebrities[i]['job'] = person_info['job']
+                    print(f"[프로필 추가] {person['name']} - {celebrities[i]['job']}")
+                else:
+                    print(f"[프로필 없음] {person['name']}")
             except Exception as e:
-                print(f"[인물 페이지 요청 실패] {person['name']}: {e}")
+                print(f"[프로필 실패] {person['name']}: {str(e)[:50]}")
                 continue
-            
-            # 먼저 실제 인물인지 확인
-            if not self.is_person(person['name'], person_html):
-                print(f"[건너뜀] 인물이 아님: {person['name']}")
-                continue
-            
-            # 출신 인물 섹션에 있는 모든 인물 포함
-            print(f"[출신 인물 추가] {person['name']}")
-            # 이미 person_html이 있으므로 재요청 없이 정보 추출
-            person_info = self.get_person_info_from_html(person_html, person_url)
-            if person_info:
-                celebrities.append({
-                    'name': person['name'],
-                    'job': person_info.get('job', '인물'),
-                    'group': person_info.get('group'),
-                    'image_url': person_info.get('image_url'),
-                    'namu_url': person_info.get('namu_url', f"{self.base_url}{person_url}")
-                })
+        
+        print(f"[출신 인물 추가 완료] 총 {len(celebrities)}명")
         
         result = {
             'school_name': school_name,
